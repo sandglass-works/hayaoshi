@@ -11,8 +11,8 @@
 | 作る（手・Codex）            | `pnpm wt:new chore-13-some-task` | 最後に出るパスが作業場所。stdout にはそのパスだけが出る                   |
 | 用意だけやり直す             | `pnpm wt:setup <パス>`           | 途中で止まったとき。同じ名前で `wt:new` し直しても同じ                    |
 | 動かす                       | 中で `go run . migrate` → `pnpm dev` | 待受ポートは `wt:new` の最後に出る（`.env` に書いてある）。アプリ・キューのワーカー・WebSocket のサーバー・Vite が起きる |
-| 1本消す                      | `pnpm wt:rm <名前かパス>`        | ブランチは残る                                                            |
-| マージ済みをまとめて片づける | `pnpm wt:prune [--dry-run]`      | 普段は自動（下）。片づかないときは `.git/wt-prune.log` に理由が残っている |
+| 1本消す                      | `pnpm wt:rm <名前かパス>`        | Compose の DB も消える。ブランチは残る                                    |
+| マージ済みと Docker の残りを片づける | `pnpm wt:prune [--dry-run]` | 普段は自動（下）。pull 後の結果は `.git/wt-prune.log` に残る |
 
 ### 名前の形
 
@@ -52,12 +52,23 @@ Laravel Go のアプリと WebSocket（Reverb 互換）は、`.env` の決まっ
 
 - **手元の SQLite。** `DATABASE_URL=sqlite:storage/database.sqlite` は作業場所からの相対パスなので、worktree ごとに最初から分かれ、worktree を消せば一緒に消える。中で `go run . migrate` を流して作る。絶対パスに向けない（向けると全 worktree が同じ DB を壊し合う）
 
-- **Docker のコンテナとボリューム。** compose のプロジェクト名は作業場所のディレクトリ名なので worktree ごとに分かれるが、worktree を消しても Docker の側には残る。動かしたら、消す前に中で `docker compose down -v` を流す
+- **Docker のコンテナとボリューム。** Compose のプロジェクト名は作業場所のディレクトリ名なので、起動した worktree ごとに分かれる。DB は使い捨てで、worktree と一緒に片づける
 
 ## 片づけ
 
 `pnpm wt:rm` は、中で動いているプロセス（cwd がその中）があれば何も消さずに PID を出す。dev サーバーも止めない（名前一致で止めると、別の worktree や人が見ている画面まで落とす）。
-`git worktree remove` に `--force` は付けないので、未コミットの変更か追跡外のファイルがあれば git が断る＝何も消さない。
+ロック中や未コミットの変更・追跡外のファイルがあるときも、Docker を含めて残す。
+
+消せる worktree では、中で `docker compose down --rmi local -v --remove-orphans` を流してから `git worktree remove` する。本体のクローンには実行しない。親の設定を拾わないように対象の `compose.yaml` とプロジェクト名を指定する。同名のコンテナが別の場所にもあるときや Docker が停止中のときは「Docker の分が残った」と出して Git の片づけを続ける。
+
+### ディレクトリがもう無いとき
+
+`pnpm wt:prune --dry-run` で削除予定と残すものを確認できる。Docker を起動して `pnpm wt:prune` を流すと、次の条件を満たすプロジェクトのコンテナ・イメージ・ボリュームを片づける。下のマージ済みの判定とは独立して動く。
+
+- 停止中を含む同じ `com.docker.compose.project` の全コンテナで、`com.docker.compose.project.working_dir` が本体の `.claude/worktrees/` 直下の同じパスを指し、そのパスがもう無い。
+- イメージとボリュームも同じプロジェクトラベルを持つものに絞る。コンテナが無い場合や作業場所が不明・混在する場合は、持ち主を確かめられないので一覧に出すだけにする。この一覧には他のリポジトリのものも含まれうる。
+
+### マージ済みの worktree とブランチ
 
 マージ済みの自動片づけ（`pnpm wt:prune`）は、次を**全部**満たすブランチだけを消す。
 
@@ -65,7 +76,7 @@ Laravel Go のアプリと WebSocket（Reverb 互換）は、`.env` の決まっ
 2. ローカルの先頭が、その PR の head と同じ（マージ後に足したコミットがあれば残す）
 3. origin に残っているなら、その先頭も同じ
 4. worktree の中で動いているプロセスが無い
-5. worktree に未コミットの変更も追跡外のファイルも無い（dry-run も同じ判定）
+5. worktree にロック・未コミットの変更・追跡外のファイルが無い（dry-run も同じ判定）
 
 - 保護するのは `main` と、本体で開いているブランチだけ。ブランチの無い（detached HEAD の）worktree は、HEAD が `origin/main` に取り込み済みなら 4・5 で判定して消す
 - 残すときは理由（ファイル名・PID）を、消したときは戻し方（`git branch <名前> <SHA>`）を出す

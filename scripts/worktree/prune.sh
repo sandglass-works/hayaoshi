@@ -11,7 +11,7 @@
 #   2. ローカルのブランチの先頭が、その PR の head のコミットと同じ（マージ後に足したコミットがあれば残す）
 #   3. origin にブランチが残っているなら、その先頭も同じ
 #   4. worktree があるなら、中で動いているプロセスが無い（dev サーバー・開いたままのセッションやターミナル）
-#   5. worktree があるなら、未コミットの変更も追跡外のファイルも無い（git worktree remove が断る形。
+#   5. worktree があるなら、ロック・未コミットの変更・追跡外のファイルが無い（git worktree remove が断る形。
 #      **remove.sh に任せず、ここで先に見る**。任せると dry-run が「消す予定」と出し、実際は消えない）
 # ブランチの無い（detached HEAD の）worktree は、HEAD が origin/main に取り込み済みなら 4・5 で判定して消す。
 # main と本体で開いているブランチには触らない。origin のブランチは消さない。
@@ -23,6 +23,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
+# shellcheck source=docker.sh
+. "$HERE/docker.sh"
 
 say() { echo "wt:prune: $*" >&2; }
 
@@ -51,11 +53,14 @@ g() { git -C "$main" "$@"; }
 . "$HERE/../lib/single-run.sh"
 single_run_lock "hayaoshi-wt-prune" >&2
 
-if $fetch; then
+if $fetch && ! $dry_run; then
   g fetch --quiet --prune origin 2>/dev/null || say "git fetch に失敗した（手元の origin/* のまま判定する）"
 fi
 # ディレクトリを手で消した worktree の登録だけを落とす（残っているとブランチを消せない）。
 $dry_run || g worktree prune
+
+# 以前にディレクトリだけ消えた分。PR の有無や GitHub への接続には依存しない。
+wt_prune_docker "$main" "$dry_run" >&2 || say "Docker の分が残った。Git の片づけは続ける"
 
 removed_wt=0
 removed_br=0
@@ -68,15 +73,10 @@ keep() {
 # worktree を消してよいかを見て（4・5）、よければ消す。ブランチの片づけと detached HEAD の片づけで同じ判定を使う。
 # 消した（dry-run なら消す予定）なら 0、残したなら 1。
 remove_if_idle() {
-  local label="$1" wt="$2" busy dirty
-  busy=$(wt_busy_pids "$wt" "$$")
-  if [ -n "$busy" ]; then
-    keep "$label" "worktree ${wt} の中でプロセスが動いている（PID: $(printf '%s' "$busy" | tr '\n' ' ')）"
-    return 1
-  fi
-  dirty=$(git -C "$wt" status --porcelain 2>/dev/null | head -3 | cut -c4- | tr '\n' ' ')
-  if [ -n "$dirty" ]; then
-    keep "$label" "worktree ${wt} に未コミットの変更か追跡外のファイルがある（${dirty% }…）。要らないと確かめたら人が消す"
+  local label="$1" wt="$2" reason
+  reason=$(wt_removal_blocker "$wt")
+  if [ -n "$reason" ]; then
+    keep "$label" "worktree ${wt} を残した。$reason"
     return 1
   fi
   if $dry_run; then
@@ -193,7 +193,7 @@ if [ -n "$candidates" ]; then
 fi
 
 if $dry_run; then
-  say "dry-run: 何も消していない（残す ${kept} 件）"
+  say "dry-run: 何も消していない（Git で残す ${kept} 件）"
 elif [ $((removed_wt + removed_br + kept)) -gt 0 ]; then
   say "worktree ${removed_wt} 件・ブランチ ${removed_br} 件を片づけた（残す ${kept} 件）"
 fi

@@ -10,7 +10,8 @@
 # 何をするか:
 #   1. まだ中で動いているプロセス（cwd がその中）があれば、何も消さずに理由と PID を出して終わる。
 #      dev サーバーも止めない（名前一致で止めると、別の worktree や人が見ている画面まで落とす）
-#   2. git worktree remove（**--force は付けない**。未コミットの変更か追跡外のファイルがあれば git が断る＝何も消さない）
+#   2. 変更やロックがないことを確かめてから、中で Compose を片づける。
+#   3. git worktree remove（**--force は付けない**）
 #
 # ブランチは消さない（push 済みの作業や PR の元なので）。node_modules・`.env`・手元の SQLite（storage/database.sqlite）は
 # worktree のディレクトリごと消える。
@@ -19,6 +20,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
+# shellcheck source=docker.sh
+. "$HERE/docker.sh"
 
 say() { echo "wt:rm: $*" >&2; }
 
@@ -67,16 +70,22 @@ printf '%s\n' "$registered" | grep -qxF "$path" || {
   say "${path} は本体のクローンなので片づけない"
   exit 1
 }
+[ "$main" = "$(wt_main_root "$PWD" || wt_main_root "$HERE")" ] || {
+  say "別のリポジトリの worktree は片づけない"
+  exit 1
+}
 
-# 1. まだ中で動いているプロセスがあれば消さない。消すと動いている側はファイルを見失って黙って止まる
-#    （push の中のテストが、マシン全体のロックを握ったまま止まりうる）。
-busy=$(wt_busy_pids "$path" "$$")
-if [ -n "$busy" ]; then
-  say "${path} の中でまだプロセスが動いているので残した（PID: $(printf '%s' "$busy" | tr '\n' ' ')）。止めてからやり直す"
+# 1. プロセスや変更を確認する。作業中の DB も残す。
+reason=$(wt_removal_blocker "$path")
+if [ -n "$reason" ]; then
+  say "${path} を残した。$reason"
   exit 1
 fi
 
-# 2. worktree 本体。変更が残っていれば git が断る＝何も消さない。
+# 2. Compose の設定が残っているうちにコンテナ・ローカルイメージ・ボリュームを消す。
+wt_compose_down "$main" "$path" >&2 || say "${path} の Docker の分が残った。worktree の片づけは続ける"
+
+# 3. worktree 本体。ここまでに増えた変更も Git に確認させる。
 if ! git -C "$main" worktree remove "$path" >&2; then
   say "${path} に未コミットの変更か追跡外のファイルがあるので残した。要らないと確かめたら人が消す"
   exit 1

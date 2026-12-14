@@ -11,6 +11,7 @@
 #   wt_is_linked <作業ツリー>     … それが（本体ではなく）追加の worktree なら 0
 #   wt_parse_name <名前>          … `種類|番号|slug|ディレクトリ名`
 #   wt_busy_pids <パス> [<除くPID>] … cwd がその中にあるプロセスの PID（1行1つ）
+#   wt_removal_blocker <パス>      … worktree を残す理由。片づけてよければ空
 #   wt_env_get <ファイル> <キー>    … .env の1行の値（ポート・暗号方式を読むためだけに使う。秘密のキーには使わない）
 #   wt_used_ports <本体> <除く作業ツリー> … ほかの worktree の .env が持つ待受ポート（1行1つ）
 #   wt_pick_offset <本体> <作業ツリー> … 範囲の中で、どの worktree も持たず・いま listen されていない番号
@@ -108,6 +109,24 @@ wt_busy_pids() {
   lsof -nP -d cwd -Fpn 2>/dev/null | awk -v p="$path" -v me="$me" '
     /^p/ { pid = substr($0, 2) }
     /^n/ { n = substr($0, 2); if ((n == p || index(n, p "/") == 1) && pid != me) print pid }' | sort -u
+}
+
+# Git が削除を断る worktree の DB を先に消さない。prune の dry-run でも同じ判定を使う。
+wt_removal_blocker() {
+  local path="$1" busy gitdir dirty
+  busy=$(wt_busy_pids "$path" "$$")
+  if [ -n "$busy" ]; then
+    echo "中でプロセスが動いている（PID: $(printf '%s' "$busy" | tr '\n' ' ')）。止めてからやり直す"
+  elif ! wt_is_linked "$path" || ! gitdir=$(git -C "$path" rev-parse --absolute-git-dir); then
+    echo "worktree の登録を確かめられない"
+  elif [ -f "$gitdir/locked" ]; then
+    echo "worktree がロックされている"
+  elif ! dirty=$(git -C "$path" status --porcelain --untracked-files=normal); then
+    echo "変更の有無を確かめられない"
+  elif [ -n "$dirty" ]; then
+    dirty=$(head -3 <<<"$dirty" | cut -c4- | tr '\n' ' ')
+    echo "未コミットの変更か追跡外のファイルがある（${dirty% }…）。要らないと確かめたら人が消す"
+  fi
 }
 
 # .env の1行の値（`KEY=値`。前後の引用符は外す）。無ければ空。
