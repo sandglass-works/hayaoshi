@@ -34,7 +34,6 @@ afterAll(() => rmSync(BASE, { recursive: true, force: true }));
 const SCRIPTS = join(REPO_ROOT, 'scripts', 'worktree');
 const LOCKS = join(BASE, 'locks');
 const BIN = join(BASE, 'bin');
-const LIB_CALLER = join(BIN, 'call-lib.sh');
 mkdirSync(LOCKS);
 mkdirSync(BIN);
 
@@ -142,8 +141,13 @@ const shellEnv = {
     GH_JSON: join(BASE, 'none.json'),
 };
 
-function sh(cwd: string, args: string[], opts: { input?: string; env?: Record<string, string> } = {}) {
-    const r = spawnSync('bash', args, {
+function sh(
+    cwd: string,
+    shell: 'bash' | 'sh',
+    args: string[],
+    opts: { input?: string; env?: Record<string, string> } = {},
+) {
+    const r = spawnSync(shell, args, {
         cwd,
         input: opts.input ?? '',
         encoding: 'utf8',
@@ -154,20 +158,17 @@ function sh(cwd: string, args: string[], opts: { input?: string; env?: Record<st
 }
 const dockerLog = (dir: string) =>
     existsSync(join(dir, 'docker.log')) ? readFileSync(join(dir, 'docker.log'), 'utf8') : '';
-writeFileSync(
-    LIB_CALLER,
-    `#!/bin/sh
-set -eu
-fn="$1"
-shift
-. "${join(SCRIPTS, 'lib.sh')}"
-"$fn" "$@"
-`,
-    { mode: 0o755 },
-);
-const wt = (script: string, cwd: string, args: string[] = [], opts: Parameters<typeof sh>[2] = {}) =>
-    sh(cwd, [join(SCRIPTS, script), ...args], opts);
-const lib = (cwd: string, fn: string, ...args: string[]) => sh(cwd, [LIB_CALLER, fn, ...args]).stdout.trim();
+const wt = (script: string, cwd: string, args: string[] = [], opts: Parameters<typeof sh>[3] = {}) =>
+    sh(cwd, 'bash', [join(SCRIPTS, script), ...args], opts);
+
+function lib(cwd: string, fn: string, ...args: string[]) {
+    // 標準入力には固定の命令だけを渡し、パス・関数名・引数は位置引数として渡す。
+    const r = sh(cwd, 'bash', ['-s', '--', join(SCRIPTS, 'lib.sh'), fn, ...args], {
+        input: '. "$1" && shift && "$@"\n',
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+}
 
 async function initPair(main: string, roots: [string, string], env: Record<string, string>) {
     const results = await Promise.all(
@@ -223,10 +224,11 @@ describe('名前から決まるもの（lib.sh）', () => {
 
     it('.env の値を1つ読む（引用符は外す）', () => {
         const { main } = repo();
-        writeFileSync(join(main, 'sample.env'), 'SERVER_PORT=8000\nAPP_NAME="hayaoshi"\nSERVER_PORT=8123\n');
-        expect(lib(main, 'wt_env_get', join(main, 'sample.env'), 'SERVER_PORT')).toBe('8123');
-        expect(lib(main, 'wt_env_get', join(main, 'sample.env'), 'APP_NAME')).toBe('hayaoshi');
-        expect(lib(main, 'wt_env_get', join(main, 'sample.env'), 'NOTHING')).toBe('');
+        const sample = join(main, 'sample $name.env');
+        writeFileSync(sample, 'SERVER_PORT=8000\nAPP_NAME="hayaoshi"\nSERVER_PORT=8123\n');
+        expect(lib(main, 'wt_env_get', sample, 'SERVER_PORT')).toBe('8123');
+        expect(lib(main, 'wt_env_get', sample, 'APP_NAME')).toBe('hayaoshi');
+        expect(lib(main, 'wt_env_get', sample, 'NOTHING')).toBe('');
     });
 });
 
@@ -716,7 +718,7 @@ describe('マージ済みの片づけ（prune.sh）', { timeout: 15_000 }, () =>
 describe('pull の後の片づけ（.husky/post-merge）', { timeout: 15_000 }, () => {
     const HOOK = join(REPO_ROOT, '.husky', 'post-merge');
     const hook = (cwd: string, env: Record<string, string> = {}) =>
-        sh(cwd, ['-c', 'sh -e "$0"', HOOK], { env: { CI: '', SKIP_WT_PRUNE: '', ...env } });
+        sh(cwd, 'sh', ['-e', HOOK], { env: { CI: '', SKIP_WT_PRUNE: '', ...env } });
     const log = (main: string) => join(main, '.git', 'wt-prune.log');
     const fakePrune = (main: string, body: string) => {
         mkdirSync(join(main, 'scripts', 'worktree'), { recursive: true });
@@ -740,7 +742,10 @@ describe('pull の後の片づけ（.husky/post-merge）', { timeout: 15_000 }, 
 
     it('SKIP_WT_PRUNE=1 なら本体でも起動しない', () => {
         const { main } = repo();
-        const r = sh(main, ['-c', 'sh -ec "trap wait EXIT; . $0"', HOOK], { env: { CI: '', SKIP_WT_PRUNE: '1' } });
+        const r = sh(main, 'sh', ['-es', '--', HOOK], {
+            input: 'trap wait EXIT\n. "$1"\n',
+            env: { CI: '', SKIP_WT_PRUNE: '1' },
+        });
         expect(r.status).toBe(0);
         expect(existsSync(log(main))).toBe(false);
     });
