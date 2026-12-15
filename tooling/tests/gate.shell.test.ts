@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vite-plus/test';
 import { CHILD_TIMEOUT_MS, childEnv } from '../testing/child-env.ts';
-import { REPO_ROOT } from '../testing/sources.ts';
+import { readSource, REPO_ROOT } from '../testing/sources.ts';
 
 const TMP = mkdtempSync(join(tmpdir(), 'hayaoshi-gate-test-'));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -22,6 +22,29 @@ const bash = (script: string, env: Record<string, string> = {}) =>
         env: childEnv(env),
         timeout: CHILD_TIMEOUT_MS,
     });
+
+describe('PR のブランチ名（.github/workflows/ci.yml）', () => {
+    // CI の判定をそのまま bash で動かす。
+    const script = readSource('.github/workflows/ci.yml').match(/HEAD_REF: .+\n +run: \|\n((?: .*\n)+)/)?.[1];
+    if (!script) throw new Error('HEAD_REF を受け取る run が見つからない');
+
+    it.each(['fix/12-empty-list', 'dependabot/npm_and_yarn/example-1', 'alert-autofix-2', 'alert-autofix-123'])(
+        '%s を通す',
+        (ref) => {
+            const result = bash(script, { HEAD_REF: ref });
+            expect(result.status, result.stdout).toBe(0);
+        },
+    );
+
+    it.each(['fix/empty-list', 'alert-autofix-', 'alert-autofix-x', 'alert-autofix-2-extra', 'xalert-autofix-2'])(
+        '%s を拒否する',
+        (ref) => {
+            const result = bash(script, { HEAD_REF: ref });
+            expect(result.status).toBe(1);
+            expect(result.stdout).toContain(ref);
+        },
+    );
+});
 
 describe('step（scripts/lib/gate-step.sh）', () => {
     it('前の工程が落ちて最後が通るレーンは非0で終わり、呼ぶ側の変数を書き換えない', () => {

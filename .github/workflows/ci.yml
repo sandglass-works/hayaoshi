@@ -42,18 +42,21 @@ jobs:
         timeout-minutes: 15
         steps:
             # 作業ブランチ名は `<種類>/<issue 番号>-<英小文字の短い名前>`。PR と issue を名前だけで結び付けるため。
+            # Dependabot と Copilot Autofix は自動生成された名前も通す。
             # ブランチ名は式のまま run: へ埋め込まず env 経由で渡す。式はシェルが動く前のテキスト置換なので、
             # 直に埋め込むとブランチ名の中のメタ文字がコマンドとして解釈される。式の中の文字列はシングルクォートだけ。
             # キューの木（gh-readonly-queue/…）には作業ブランチ名が無い。PR の時点で通ったものだけがキューに入る。
-            - name: 作業ブランチ名に issue 番号があること
+            - name: PR のブランチ名を検査する
               if: github.event_name == 'pull_request'
               env:
                   HEAD_REF: ${{ github.head_ref }}
               run: |
-                  if [[ "$HEAD_REF" =~ ^(feat|fix|chore|docs|refactor|test)/[0-9]+-[a-z0-9-]+$ || "$HEAD_REF" == dependabot/* ]]; then
+                  if [[ "$HEAD_REF" =~ ^(feat|fix|chore|docs|refactor|test)/[0-9]+-[a-z0-9-]+$ ||
+                        "$HEAD_REF" == dependabot/* ||
+                        "$HEAD_REF" =~ ^alert-autofix-[0-9]+$ ]]; then
                     echo "OK: $HEAD_REF"
                   else
-                    echo "::error::作業ブランチ名は <feat|fix|chore|docs|refactor|test>/<issue 番号>-<英小文字の短い名前> にしてください（$HEAD_REF）。"
+                    echo "::error::作業ブランチ名は <feat|fix|chore|docs|refactor|test>/<issue 番号>-<英小文字の短い名前> にしてください（${HEAD_REF}）。"
                     exit 1
                   fi
 

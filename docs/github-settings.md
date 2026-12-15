@@ -7,6 +7,7 @@ GitHub の画面か API でしか持てない設定の記録。**この表が正
 
 作業ブランチ（`<種類>/<issue 番号>-<短い名前>`）から `main` へ直接 PR を出す（GitHub Flow）。中間ブランチ（`release/*` など）は挟まない。
 ブランチ名の形は、PR のときに CI の `quality-gate` の最初の段が検査する（merge queue の木には作業ブランチ名が無い）。
+Dependabot の `dependabot/*` と Copilot Autofix の `alert-autofix-<数字>` も受け付け、同じ品質検査を回す。
 
 ## `main` の保護
 
