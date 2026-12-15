@@ -8,7 +8,7 @@
 | ------------------------ | ------- | ------------------------------ |
 | フレームワーク           | v0.2.0  | `go.mod` の `go.laravel.com`   |
 | 雛形（`laravel/go`）     | v0.2.0  | 取り込んだ時点の版             |
-| Go                       | 1.27.4 以上 | `go.mod` の `go` 行（足りなければ `GOTOOLCHAIN=auto` が取ってくる） |
+| Go                       | 1.27.5 以上 | `go.mod` の `go` 行（足りなければ `GOTOOLCHAIN=auto` が取ってくる） |
 | 画面                     | Inertia v3・React 19・Tailwind v4・Vite Plus | `package.json` |
 
 雛形は `laravel new` を使わずに取り込んだ（npm → pnpm と SQLite への切り替えを最初に入れるため）。雛形のライセンスは `licenses/laravel-go-skeleton.md`。

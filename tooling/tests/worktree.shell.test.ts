@@ -4,7 +4,7 @@
  * **このリポジトリ自身には当てない。** 毎回、一時ディレクトリに origin（bare）と本体のクローンを作り、cwd をそこに置く
  * （判定を間違えたスクリプトが、テストを走らせている worktree を消しうる）。GitHub には繋がない。
  * `pnpm` は husky の代わりに `.husky/_/post-merge` を作るだけの偽物、`go` は `key:generate --show` で鍵を返すだけの偽物、
- * `gh` は PR の一覧を返すだけの偽物を PATH に差し込む。
+ * `gh` は PR の一覧を返すだけ、`docker` はラベルを返して削除の呼び出しを記録するだけの偽物を PATH に差し込む。
  * ロックの置き場（TMPDIR）も一時ディレクトリにして、手元で走っている本物のゲートと取り合わない。
  */
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -66,6 +66,22 @@ chmodSync(join(BIN, 'go'), 0o755);
 // GraphQL の答えの代わり。GH_FAIL なら問い合わせに失敗した形。
 writeFileSync(join(BIN, 'gh'), '#!/bin/sh\n[ -z "${GH_FAIL:-}" ] || exit 1\ncat "$GH_JSON"\n');
 chmodSync(join(BIN, 'gh'), 0o755);
+// Docker を起動しているマシンでも実物には繋がない。記録はテスト用のクローンの外に置く。
+writeFileSync(
+    join(BIN, 'docker'),
+    `#!/bin/sh
+[ -z "$DOCKER_OFFLINE" ] || exit 1
+case "$1 $2" in
+  "ps "*) printf '%s\\n' "$CONTAINERS" ;;
+  "volume ls") printf '%s\\n' "$VOLUMES" ;;
+  "image ls") [ -z "$IMAGES" ] || echo sha256:abc ;;
+  "image inspect") printf '%s\\n' "$IMAGES"; [ -z "$INSPECT_FAIL" ] ;;
+  "compose down") echo "$PWD $COMPOSE_PROJECT_NAME $*" >> "$DOCKER_LOG" ;;
+  *) echo "$*" >> "$DOCKER_LOG" ;;
+esac
+`,
+    { mode: 0o755 },
+);
 
 let seq = 0;
 const SECRET = 'DEV_ONLY_VALUE_SHOULD_NOT_BE_PRINTED';
@@ -97,6 +113,7 @@ function repo() {
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin], { env: childEnv(), timeout: CHILD_TIMEOUT_MS });
     execFileSync('git', ['init', '-q', '-b', 'main', main], { env: childEnv(), timeout: CHILD_TIMEOUT_MS });
     writeFileSync(join(main, 'README.md'), 'x\n');
+    writeFileSync(join(main, 'compose.yaml'), 'services: {}\n');
     writeFileSync(join(main, '.gitignore'), '.claude/worktrees/\n.env*\n!.env.example\n/storage/*.sqlite\n');
     writeFileSync(join(main, '.env.example'), EXAMPLE);
     git(main, 'add', '.');
@@ -129,11 +146,13 @@ function sh(cwd: string, args: string[], opts: { input?: string; env?: Record<st
         cwd,
         input: opts.input ?? '',
         encoding: 'utf8',
-        env: childEnv({ ...shellEnv, ...opts.env }),
+        env: childEnv({ ...shellEnv, DOCKER_LOG: join(cwd, '..', 'docker.log'), ...opts.env }),
         timeout: CHILD_TIMEOUT_MS,
     });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
+const dockerLog = (dir: string) =>
+    existsSync(join(dir, 'docker.log')) ? readFileSync(join(dir, 'docker.log'), 'utf8') : '';
 const wt = (script: string, cwd: string, args: string[] = [], opts: Parameters<typeof sh>[2] = {}) =>
     sh(cwd, [join(SCRIPTS, script), ...args], opts);
 const lib = (cwd: string, fn: string, ...args: string[]) =>
@@ -463,6 +482,7 @@ describe('1本消す（remove.sh）', { timeout: 15_000 }, () => {
         expect(wt('remove.sh', main, [stray]).status).not.toBe(0);
         expect(existsSync(join(main, 'README.md'))).toBe(true);
         expect(existsSync(stray)).toBe(true);
+        expect(dockerLog(dir)).toBe('');
     });
 
     it('中でまだプロセスが動いていれば、消さずに PID を出す', async () => {
@@ -481,30 +501,132 @@ describe('1本消す（remove.sh）', { timeout: 15_000 }, () => {
     });
 
     it('誰も使っていなければ消し、ブランチは残す。無視されたファイル（.env・SQLite）は一緒に消える', () => {
-        const { main } = repo();
+        const { main, dir } = repo();
         const path = addWorktree(main, 'chore/21-a', '21-a');
         writeFileSync(join(path, '.env'), 'x\n');
         mkdirSync(join(path, 'storage'));
         writeFileSync(join(path, 'storage', 'database.sqlite'), '');
         mkdirSync(join(path, '.claude', 'worktrees'), { recursive: true });
-        const r = wt('remove.sh', main, ['21-a']);
+        const r = wt('remove.sh', main, ['21-a'], { env: { COMPOSE_PROJECT_NAME: 'app' } });
         expect(r.status, r.stderr).toBe(0);
+        expect(dockerLog(dir)).toBe(`${path} 21-a compose down --rmi local -v --remove-orphans\n`);
         expect(existsSync(path)).toBe(false);
         expect(git(main, 'branch', '--list', 'chore/21-a')).toContain('chore/21-a');
     });
 
     it('追跡外のファイルがあれば消さない（--force を付けない）', () => {
-        const { main } = repo();
+        const { main, dir } = repo();
         const path = addWorktree(main, 'chore/22-a', '22-a');
         writeFileSync(join(path, 'notes.md'), 'x\n');
         expect(wt('remove.sh', main, [path]).status).not.toBe(0);
         expect(existsSync(join(path, 'notes.md'))).toBe(true);
+        expect(dockerLog(dir)).toBe('');
+    });
+
+    it('Docker が停止中でも警告を出して worktree を消す', () => {
+        const { main } = repo();
+        const path = addWorktree(main, 'fix/23-a', '23-a');
+        const r = wt('remove.sh', main, [path], { env: { DOCKER_OFFLINE: '1' } });
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stderr).toContain('Docker の分が残った');
+        expect(existsSync(path)).toBe(false);
+    });
+
+    it('ロック中や、他の場所で同名のプロジェクトを使っているときは down しない', () => {
+        const { main, dir } = repo();
+        const path = addWorktree(main, 'fix/24-a', '24-a');
+        git(main, 'worktree', 'lock', path);
+        expect(wt('remove.sh', main, [path]).status).not.toBe(0);
+        git(main, 'worktree', 'unlock', path);
+        const env = { CONTAINERS: JSON.stringify({ project: '24-a', dir: main, container: 'other' }) };
+        const r = wt('remove.sh', main, [path], { env });
+        expect(r.stderr).toContain('Docker の分が残った');
+        expect(dockerLog(dir)).toBe('');
+    });
+
+    it('本体と同名の worktree や、設定のない古い worktree から本体の Compose を消さない', () => {
+        const { main, dir } = repo();
+        const same = addWorktree(main, 'wt/app', 'app');
+        const old = addWorktree(main, 'wt/old', 'old');
+        git(old, 'rm', 'compose.yaml');
+        git(old, 'commit', '-q', '-m', 'no compose');
+        for (const path of [same, old]) {
+            const r = wt('remove.sh', main, [path]);
+            expect(r.status, r.stderr).toBe(0);
+        }
+        expect(dockerLog(dir)).toBe('');
     });
 });
 
 describe('マージ済みの片づけ（prune.sh）', { timeout: 15_000 }, () => {
     const prune = (main: string, prs: { branch: string; oid: string }[], args: string[] = [], env = {}) =>
         wt('prune.sh', main, ['--no-fetch', ...args], { env: { ...mergedPrs(prs), ...env } });
+
+    const jsonLines = (rows: object[]) => rows.map((row) => JSON.stringify(row)).join('\n');
+
+    it('消えた worktree だけをラベルで絞る。持ち主不明のものは一覧に残す', () => {
+        const { main, home, dir } = repo();
+        const live = addWorktree(main, 'fix/25-live', '25-live');
+        symlinkSync(join(dir, 'missing'), join(home, 'link'));
+        const env = {
+            CONTAINERS: jsonLines([
+                { project: 'gone', dir: join(home, 'gone'), container: 'aaa' },
+                { project: 'gone', dir: join(home, 'gone'), container: 'bbb' },
+                { project: '25-live', dir: live, container: 'live' },
+                { project: 'app', dir: main, container: 'main' },
+                { project: 'another', dir: join(dir, 'another'), container: 'other' },
+                { project: 'prefix', dir: `${home}-other/prefix`, container: 'prefix' },
+                { project: 'mixed', dir: join(home, 'mixed'), container: 'here' },
+                { project: 'mixed', dir: join(dir, 'mixed'), container: 'there' },
+                { project: 'link', dir: join(home, 'link'), container: 'link' },
+                { project: 'escape', dir: `${home}/../escape`, container: 'escape' },
+                { project: 'unknown', dir: '', container: 'unknown' },
+            ]),
+            VOLUMES: jsonLines([
+                { project: 'gone', volume: 'gone_data' },
+                { project: 'alone', volume: 'alone_data' },
+                { project: 'mixed', volume: 'mixed_data' },
+            ]),
+            IMAGES: jsonLines([
+                { project: 'gone', image: 'sha256:abc' },
+                { project: 'old', image: 'sha256:def' },
+            ]),
+        };
+        const plan = prune(main, [], ['--dry-run'], env);
+        expect(plan.status, plan.stderr).toBe(0);
+        expect(plan.stderr).toContain('消す予定: Docker gone');
+        expect(plan.stderr).toContain('gone_data');
+        expect(plan.stderr).toContain('alone_data');
+        expect(plan.stderr).toContain('sha256:def');
+        expect(plan.stderr).toContain('mixed_data');
+        expect(plan.stderr).not.toContain('Docker another');
+        expect(plan.stderr).not.toContain('Docker prefix');
+        expect(plan.stderr).not.toContain('消す予定: Docker mixed');
+        expect(dockerLog(dir)).toBe('');
+        const r = prune(main, [], [], env);
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stdout).toBe('');
+        expect(dockerLog(dir).trim().split('\n')).toEqual([
+            'container rm -f aaa bbb',
+            'image rm sha256:abc',
+            'volume rm gone_data',
+        ]);
+    });
+
+    it('Docker の一覧が途中で失敗したら削除せず Git の片づけは続ける', () => {
+        const { main, home, dir } = repo();
+        const path = addWorktree(main, 'fix/26-a', '26-a');
+        const env = {
+            CONTAINERS: JSON.stringify({ project: 'gone', dir: join(home, 'gone'), container: 'aaa' }),
+            IMAGES: JSON.stringify({ project: 'gone', image: 'sha256:abc' }),
+            INSPECT_FAIL: '1',
+        };
+        const r = prune(main, [{ branch: 'fix/26-a', oid: git(main, 'rev-parse', 'origin/main') }], [], env);
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stderr).toContain('Docker の分が残った');
+        expect(existsSync(path)).toBe(false);
+        expect(dockerLog(dir)).toBe(`${path} 26-a compose down --rmi local -v --remove-orphans\n`);
+    });
 
     it('条件を全部満たすものは、2本続けて消し、ブランチの戻し方を出す', () => {
         const { main } = repo();
