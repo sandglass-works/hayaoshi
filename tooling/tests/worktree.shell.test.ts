@@ -34,6 +34,7 @@ afterAll(() => rmSync(BASE, { recursive: true, force: true }));
 const SCRIPTS = join(REPO_ROOT, 'scripts', 'worktree');
 const LOCKS = join(BASE, 'locks');
 const BIN = join(BASE, 'bin');
+const LIB_CALLER = join(BIN, 'call-lib.sh');
 mkdirSync(LOCKS);
 mkdirSync(BIN);
 
@@ -153,10 +154,20 @@ function sh(cwd: string, args: string[], opts: { input?: string; env?: Record<st
 }
 const dockerLog = (dir: string) =>
     existsSync(join(dir, 'docker.log')) ? readFileSync(join(dir, 'docker.log'), 'utf8') : '';
+writeFileSync(
+    LIB_CALLER,
+    `#!/bin/sh
+set -eu
+fn="$1"
+shift
+. "${join(SCRIPTS, 'lib.sh')}"
+"$fn" "$@"
+`,
+    { mode: 0o755 },
+);
 const wt = (script: string, cwd: string, args: string[] = [], opts: Parameters<typeof sh>[2] = {}) =>
     sh(cwd, [join(SCRIPTS, script), ...args], opts);
-const lib = (cwd: string, fn: string, ...args: string[]) =>
-    sh(cwd, ['-c', `. "$0"; ${fn} "$@"`, join(SCRIPTS, 'lib.sh'), ...args]).stdout.trim();
+const lib = (cwd: string, fn: string, ...args: string[]) => sh(cwd, [LIB_CALLER, fn, ...args]).stdout.trim();
 
 async function initPair(main: string, roots: [string, string], env: Record<string, string>) {
     const results = await Promise.all(
