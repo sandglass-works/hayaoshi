@@ -53,4 +53,16 @@ describe('入口（run.sh → pre-tool-use.ts）', () => {
             rmSync(join(tmpdir(), `claude-rule-${session}-workflows`), { force: true });
         }
     });
+
+    it('メモリへ書くときは置き場の確かめを additionalContext だけで載せ、許可の判断を返さない', () => {
+        const { stdout, status } = runHook({
+            tool_name: 'Write',
+            tool_input: { file_path: '/tmp/u/.claude/projects/-tmp-u-app/memory/a.md' },
+            cwd: ROOT,
+        });
+        expect(status).toBe(0);
+        const out = hookOutput(stdout).hookSpecificOutput;
+        expect(out?.additionalContext).toContain('メモリへ書こうとしている');
+        expect(out?.permissionDecision).toBeUndefined();
+    });
 });

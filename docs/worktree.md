@@ -81,7 +81,7 @@ Laravel Go のアプリと WebSocket（Reverb 互換）は、`.env` の決まっ
 - 保護するのは `main` と、本体で開いているブランチだけ。ブランチの無い（detached HEAD の）worktree は、HEAD が `origin/main` に取り込み済みなら 4・5 で判定して消す
 - 残すときは理由（ファイル名・PID）を、消したときは戻し方（`git branch <名前> <SHA>`）を出す
 - GitHub に問い合わせられなければ、ブランチは何も消さない
-- **走るのは、新しいブランチを作る直前（`wt:new`）と、本体での pull の後（`.husky/post-merge`）。** 定期実行にしない（寝ている間は動かず、起きている間は作業中に消しに来る）
+- **走るのは、新しいブランチを作る直前（`wt:new`）と、本体での pull の後（`.husky/post-merge`。rebase の pull で早送りにならないときは `post-merge` が走らないので、`.husky/post-rewrite` から同じ片づけへ渡す）。** 定期実行にしない（寝ている間は動かず、起きている間は作業中に消しに来る）
 - pull の後は裏で走らせ、pull はすぐ終える。経過は `.git/wt-prune.log`。利用者のシェル（`$SHELL -c`）経由で起こすのは、gh のアカウントをフォルダで切り替えている手元で、GUI から呼ばれたフックにその切り替えが届かないため。1回だけ飛ばすなら `SKIP_WT_PRUNE=1 git pull`
 
 ## 重い工程の順番待ち

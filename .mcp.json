@@ -1,0 +1,11 @@
+{
+    "mcpServers": {
+        "playwright": {
+            "command": "/bin/sh",
+            "args": [
+                "-c",
+                "r=$(git rev-parse --show-toplevel) || exit 1; cd \"$HOME\" && exec npx -y @playwright/mcp@0.0.83 --config \"$r/.claude/playwright-mcp.json\" --image-responses omit"
+            ]
+        }
+    }
+}
