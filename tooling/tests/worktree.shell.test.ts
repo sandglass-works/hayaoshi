@@ -770,3 +770,61 @@ describe('pull の後の片づけ（.husky/post-merge）', { timeout: 15_000 }, 
         expect(await waitFor(main, 'gh=')).toContain('gh=from-user-shell');
     });
 });
+
+describe('rebase の pull の後の片づけ（.husky/post-rewrite）', { timeout: 15_000 }, () => {
+    const log = (main: string) => join(main, '.git', 'wt-prune.log');
+
+    /** husky の代わりに、本物の .husky/post-merge と post-rewrite を `sh -e` で呼ぶ入口を置く。片づけは偽物。 */
+    function withHooks(main: string) {
+        mkdirSync(join(main, '.husky', '_'), { recursive: true });
+        for (const name of ['post-merge', 'post-rewrite']) {
+            writeFileSync(join(main, '.husky', name), readFileSync(join(REPO_ROOT, '.husky', name)));
+            writeFileSync(
+                join(main, '.husky', '_', name),
+                `#!/bin/sh\nexec sh -e "$(dirname "$0")/../${name}" "$@"\n`,
+                {
+                    mode: 0o755,
+                },
+            );
+        }
+        mkdirSync(join(main, 'scripts', 'worktree'), { recursive: true });
+        writeFileSync(join(main, 'scripts', 'worktree', 'prune.sh'), 'echo prune-ran\n');
+    }
+
+    async function waitForLog(main: string): Promise<string> {
+        for (let i = 0; i < 50; i++) {
+            if (existsSync(log(main))) {
+                const s = readFileSync(log(main), 'utf8');
+                if (s.includes('prune-ran')) return s;
+            }
+            await new Promise((r) => setTimeout(r, 100));
+        }
+        return existsSync(log(main)) ? readFileSync(log(main), 'utf8') : '';
+    }
+
+    const env = { CI: '', SKIP_WT_PRUNE: '' };
+    const GIT_AS_T = 'git -c user.name=t -c user.email=t@example.com';
+
+    it('push していないコミットがあって早送りにならない pull でも片づけが走る', async () => {
+        const { dir, main } = repo();
+        withHooks(main);
+        const other = join(dir, 'other');
+        git(dir, 'clone', '-q', join(dir, 'origin.git'), other);
+        git(other, 'commit', '-q', '--allow-empty', '-m', 'upstream');
+        git(other, 'push', '-q', 'origin', 'main');
+        git(main, 'commit', '-q', '--allow-empty', '-m', 'local only');
+        const r = sh(main, 'sh', ['-c', `${GIT_AS_T} pull -q --rebase origin main`], { env });
+        expect(r.status, r.stderr).toBe(0);
+        expect(git(main, 'log', '-1', '--format=%s', 'HEAD~1')).toBe('upstream');
+        expect(await waitForLog(main)).toContain('prune-ran');
+    });
+
+    it('amend では走らない', async () => {
+        const { main } = repo();
+        withHooks(main);
+        const r = sh(main, 'sh', ['-c', `${GIT_AS_T} commit -q --amend -m x`], { env });
+        expect(r.status, r.stderr).toBe(0);
+        await new Promise((res) => setTimeout(res, 300));
+        expect(existsSync(log(main))).toBe(false);
+    });
+});

@@ -2,7 +2,7 @@
 #
 # マージ済みの PR の worktree とローカルのブランチを**片づける**。`pnpm wt:prune [--dry-run]`（docs/worktree.md）。
 #
-#   wt:new（新しいブランチを作る直前）と、本体での pull（.husky/post-merge・裏で）からも呼ぶ。
+#   wt:new（新しいブランチを作る直前）と、本体での pull（.husky/post-merge と、rebase の pull の .husky/post-rewrite・裏で）からも呼ぶ。
 #   git にも GitHub にも「PR がマージされたら手元の worktree を消す」機能は無いので、必ず通る操作に相乗りさせる。
 #   定期実行にしないのは、手元のマシンは寝ている時間が長く、動けば他の作業の最中に消しに来るため。
 #

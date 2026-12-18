@@ -1,0 +1,8 @@
+# rebase で pull したとき（`pull.rebase=true`・`git pull --rebase`・エディタの「プル（リベース）」）にも片づけを走らせる入口。
+# 本体のクローンに push していないコミットがあると、rebase の pull は早送りにならず、post-merge が走らない
+# （post-checkout と post-rewrite だけが走る）。手元にコミットが無ければ早送りになり、post-merge が走る。
+# 中身は post-merge と同じなので、rebase のときだけそちらへ渡す（worktree の中では何もしない・裏で走らせる・
+# SKIP_WT_PRUNE で1回だけ飛ばす、もそちらが持つ）。amend（引数 amend）では何もしない。
+# husky は `sh -e` で呼ぶので POSIX sh で書く。
+[ "${1:-}" = rebase ] || exit 0
+exec sh -e "$(dirname "$0")/post-merge"
