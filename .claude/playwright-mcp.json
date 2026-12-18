@@ -1,0 +1,14 @@
+{
+    "browser": {
+        "browserName": "chromium",
+        "launchOptions": {
+            "channel": "chromium-headless-shell",
+            "headless": true,
+            "args": ["--lang=ja-JP"]
+        },
+        "contextOptions": {
+            "locale": "ja-JP",
+            "timezoneId": "Asia/Tokyo"
+        }
+    }
+}

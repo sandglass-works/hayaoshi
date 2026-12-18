@@ -5,7 +5,7 @@
 #   skill → `.agents/skills`（`.claude/skills` へのシンボリックリンク）
 #   Bash の deny / ask → `.codex/rules/claude-permissions.rules`（真実源は `.claude/settings.json`。突き合わせはテスト）
 #   hook → `.codex/hooks.json` → `.codex/hooks/claude-hooks.sh` が `.claude/settings.json` の hooks を流す
-# ここに置くのは、Claude Code 向けの書き方を Codex で読み替えるための指示だけ（Claude Code には載らない）。
+# ここに置くのは、Claude Code 向けの書き方を Codex で読み替えるための指示と、Codex 側の MCP の登録だけ。
 
 developer_instructions = '''
 このリポジトリの指示（AGENTS.md）と skill は Claude Code 向けに書かれている。Codex では次のように読み替えて、同じように従う。
@@ -19,4 +19,16 @@ developer_instructions = '''
   - `run_in_background` → 終わらないコマンド（dev サーバーなど）は裏で立てて、終わったら自分の分だけ止める。
 - `.claude/settings.json` の deny / ask と hook は Codex にも効かせてある。止められたら回避策を探さず、理由に従う（必要なら人に頼む）。
 - `.claude/rules/*.md`（触るパスごとの規約）は hook がファイルを触った時点で載せる。編集するファイルの規約がまだ載っていなければ、そのパスに当たる `paths:` を持つ規約を自分で開いて読む。
+- 画面は下に登録した Playwright MCP（headless）で確かめる。無ければ Codex のブラウザを使う。
+- `codex exec` の sandbox の中で動いているときは、ブラウザ（Playwright の Chromium・Firefox・WebKit、Safari、`open`）と HTTP サーバーを起動しない。別のブラウザで試さず、sandbox の外で動かす権限も求めない。sandbox の中ではブラウザが起動できず、代わりを試すたびに OS のクラッシュの画面が人の作業の前面に出るため。画面確認は呼び出し元が sandbox の外で行い、報告には「ブラウザ確認: 未実施」と書く。
 '''
+
+# 画面確認のブラウザ。Claude Code の .mcp.json と同じ起動コマンド（版と引数が揃っていることはテストが見る）。
+# 設定ファイルはリポジトリの .claude/playwright-mcp.json（headless）。リポジトリの外へ cd してから起動するのは、
+# リポジトリが決めたランタイムの指定を npx に踏ませないため。
+[mcp_servers.playwright]
+command = "/bin/sh"
+args = [
+    '-c',
+    'r=$(git rev-parse --show-toplevel) || exit 1; cd "$HOME" && exec npx -y @playwright/mcp@0.0.83 --config "$r/.claude/playwright-mcp.json" --image-responses omit',
+]

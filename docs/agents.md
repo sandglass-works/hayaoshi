@@ -25,6 +25,10 @@ Claude Code と Codex の両方で、同じ指示・skill・歯止めが効く�
 
 もう1つ、フックは `.claude/rules/*.md` を、その `paths:` に当たるファイルを Write や Bash で触ったときにも載せる（Claude Code は Read したときにしか載せないため）。
 
+メモリ（`~/.claude/projects/<名前>/memory/`）へ書く直前にも、置き場の確かめを載せる（`lib/memory.ts`。止めない）。
+メモリ機能には「覚えたことはメモリへ」という組み込みの指示があり、「覚えておいて」と言われると skill `claude-config` を開く前にそちらへ書くため、指示書の文面だけでは守られない。
+止めないのは、手元のパスや個人の好みはメモリが正しい置き場で、止めると正しい書き込みまで回り道になるため。
+
 フックは1つの Node のプロセス（`pre-tool-use.ts`）にまとめてある。Bash を呼ぶたびに判定の数だけ Node を起こさないため。
 動かす Node は `devEngines.runtime` で入る `node_modules/.bin/node`（`.claude/hooks/run.sh`）。
 
@@ -37,8 +41,19 @@ Claude Code と Codex の両方で、同じ指示・skill・歯止めが効く�
 | settings の Bash の deny / ask     | `.codex/rules/claude-permissions.rules` | 手で写す（漏れはテストが落とす）                              |
 | settings の hooks                  | `.codex/hooks.json`                     | `.codex/hooks/claude-hooks.sh` が毎回 settings を読んで流す   |
 | 道具の名前（`EnterWorktree` など） | —                                       | `.codex/config.toml` の `developer_instructions` で読み替える |
+| `.mcp.json` の Playwright MCP      | `.codex/config.toml` の `mcp_servers`   | 同じ起動コマンドを書く（揃っていることはテストが見る）        |
 
 `.codex/hooks.json` は変えない。Codex は hook の宣言が変わるたびに、人の信頼（`/hooks`）をやり直させるため。
+
+## 画面確認のブラウザ（Playwright MCP）
+
+登録（`.mcp.json`・`.codex/config.toml`）と設定ファイル（`.claude/playwright-mcp.json`）をリポジトリに置き、手元のユーザー設定には頼らない。
+MCP の既定は headed で、別のマシンで clone すると窓が人の作業の前面に出るため。信頼したフォルダでは、ユーザー設定に同名の登録があってもリポジトリ側が勝つ。
+
+- 起動は `/bin/sh -c` で、作業ツリーの根を `git rev-parse --show-toplevel` で取り（worktree でもその作業ツリーの設定を読む）、`$HOME` へ `cd` してから `npx` を叩く（リポジトリのランタイムの指定を踏まない）。版は起動コマンドで固定する。
+- 設定ファイルで headless と `chromium-headless-shell`・日本語・東京の時刻帯を明示する。ブラウザ本体が無いと MCP が `npx @playwright/mcp@<版> install-browser chromium-headless-shell` を案内して止まる。
+- 目で見たいときは、その人の手元だけに `claude mcp add -s local playwright …` で headed の登録を足す（local がリポジトリの登録に勝つ。消せば戻る）。
+- `codex exec` の sandbox の中ではブラウザを起動させない（skill `delegate` と `.codex/config.toml`）。起動できずに別のブラウザを試し、OS のクラッシュの画面が出るため。
 
 ## 出し先（Claude か Codex か）
 

@@ -67,7 +67,7 @@ describe('メモリへの書き込みに置き場の確かめを載せる', () =
     });
 
     it('settings.json の PreToolUse が Write 系と Bash で入口を呼ぶ', () => {
-        const groups = settings().hooks.PreToolUse;
+        const groups = settings().hooks['PreToolUse'] ?? [];
         const matchers = groups
             .filter((g) => g.hooks.some((h) => h.command.includes('pre-tool-use.ts')))
             .flatMap((g) => (g.matcher ?? '').split('|'));
