@@ -2,7 +2,7 @@
 
 # 雛形（npm）の overrides をそのまま写したもの。vite を Vite Plus の中身に差し替える。
 overrides:
-    vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+    vite: npm:@voidzero-dev/vite-plus-core@8.4.4000
 
 # サプライチェーン攻撃への備え: 公開から1日たっていない版は入れない（乗っ取られた版は多くが数時間で取り下げられる）。
 minimumReleaseAge: 1440
