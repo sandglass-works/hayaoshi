@@ -6,7 +6,7 @@
 
 | もの                     | 版      | 真実源                         |
 | ------------------------ | ------- | ------------------------------ |
-| フレームワーク           | v0.2.0  | `go.mod` の `go.laravel.com`   |
+| フレームワーク           | v0.3.0  | `go.mod` の `go.laravel.com`   |
 | 雛形（`laravel/go`）     | v0.2.0  | 取り込んだ時点の版             |
 | Go                       | 1.27.5 以上 | `go.mod` の `go` 行（足りなければ `GOTOOLCHAIN=auto` が取ってくる） |
 | 画面                     | Inertia v3・React 19・Tailwind v4・Vite Plus | `package.json` |
@@ -32,7 +32,7 @@
 - **配信のテスト。** `broadcasttest.New(client)` が、送るはずだった配信を記録する（`Channels`・`Payload()`・`Queued`）。`tests.New`（1本のトランザクション）の中でも記録される。`BroadcastProps` の値は `Payload()["__inertia"]["props"]` に入る。
 - **live props。** `inertia.Live(値, 出来事)` を付けた props は、画面が出来事のチャンネルを購読し、出来事の `BroadcastProps` に同じ名前の値があればその場で差し替え、無ければその props だけ読み直す。繋ぎ直した後は live の props を全部読み直す。画面側は `createInertiaApp({ live: echo() })`（`@inertiajs/react/echo`。Inertia のクライアント 3.11 以上）と `configureEcho`。ページが持つ購読の一覧は、テストでは `response.Reload().JSON[T]()` の `liveProps` で読める。
 - **Echo の繋ぎ先は Vite の env で決まる。** `VITE_REVERB_APP_KEY`・`VITE_REVERB_PORT`・`VITE_REVERB_SCHEME`（と `VITE_REVERB_HOST`）はビルドのときに画面へ焼き込まれる。Docker でビルドするときは build arg で渡す。
-- **チャンネルの認可と CSRF。** Echo は `POST /broadcasting/auth` に Cookie の `XSRF-TOKEN` を使わず、`<meta name="csrf-token">` の値を `X-CSRF-TOKEN` で送る。`localhost` と HTTPS ではブラウザが `Sec-Fetch-Site` を付けるのでトークン無しでも通るが、LAN のアドレスに平文の HTTP で繋ぐスマホでは付かず、meta が無いと 419 で購読できない。`resources/views/app.html` に `{{csrfToken}}` の meta を置いている。
+- **チャンネルの認可と CSRF。** Echo は `POST /broadcasting/auth` に Cookie の `XSRF-TOKEN` を使わず、`<meta name="csrf-token">` の値を `X-CSRF-TOKEN` で送る。`localhost` と HTTPS ではブラウザが `Sec-Fetch-Site` を付けるのでトークン無しでも通るが、LAN のアドレスに平文の HTTP で繋ぐスマホでは付かず、meta が無いと 403 で購読できない。CSRF による拒否は応答の `X-CSRF-Error: token-mismatch` で認可の失敗と見分ける。`resources/views/app.html` に `{{csrfToken}}` の meta を置いている。
 - **Docker の画面のビルド。** `compose.yaml` の `build.args` が `VITE_REVERB_APP_KEY`（`REVERB_APP_KEY` と同じ値）・`VITE_REVERB_PORT`（WebSocket の公開ポート）・`VITE_REVERB_SCHEME` を渡す。値を変えたら `--build` で作り直す。
 - **切れた接続に気づくまで。** pusher-js は既定で 30 秒黙ってから ping を送り、さらに 30 秒待つ。`configureEcho` に `activityTimeout`・`pongTimeout` を渡して縮めている（`resources/js/app.tsx`）。
 - **Vite の監視の除外。** `server.watch.ignored` に `**/.claude/worktrees/**` と書くと、worktree の中で起こした dev サーバーが自分のファイル全部を見なくなる（直しても画面が変わらない）。作業場所から見た位置で書く。
