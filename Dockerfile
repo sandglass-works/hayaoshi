@@ -3,7 +3,7 @@
 # 起こし方は compose.yaml（アプリ・キューのワーカー・WebSocket のサーバーが同じイメージを使う）。
 
 # 画面。Vite のビルド結果はバイナリに埋め込まれないので、最後の段で public/build/ として隣に置く（docs/laravel-go.md）。
-FROM node:26.15.0-bookworm-slim AS assets
+FROM node:26.15.1-bookworm-slim AS assets
 WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Node 26 では Corepack が同梱されないので、packageManager で指定した pnpm を入れる。
